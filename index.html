@@ -124,7 +124,8 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
 .lenlist{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;gap:2px 10px}
 .lenlist label{display:flex;align-items:center;gap:8px;padding:7px 4px;border-radius:5px;cursor:pointer;font-variant-numeric:tabular-nums}
 .lenlist label:hover{background:var(--sunk)}
-.lenlist input{width:20px;height:20px;accent-color:var(--heather);margin:0}
+.lenlist input{width:20px;height:20px;accent-color:var(--heather);margin:0;flex-shrink:0}
+.lenlist span{white-space:nowrap}
 .lenlist small{color:var(--muted);margin-left:auto;font-family:var(--f-data);font-size:11px}
 .lenacts{display:flex;justify-content:flex-end;gap:8px}
 .status{font-size:13px;color:var(--muted);min-height:1.2em}
@@ -171,6 +172,14 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
         <div class="lenhead">Tick the lengths you want</div>
         <div class="lenlist" id="lenList"></div>
         <div class="lenacts"><button type="button" class="btn ghost" id="lenClear">Clear</button><button type="button" class="btn" id="lenDone">Done</button></div>
+      </div>
+    </div>
+    <div class="lenpick" id="farPick">
+      <button type="button" class="lenbtn" id="farBtn" aria-haspopup="true" aria-expanded="false">Any distance away</button>
+      <div class="lenpanel" id="farPanel" hidden>
+        <div class="lenhead">How far the start is from home (straight line)</div>
+        <div class="lenlist" id="farList"></div>
+        <div class="lenacts"><button type="button" class="btn ghost" id="farClear">Clear</button><button type="button" class="btn" id="farDone">Done</button></div>
       </div>
     </div>
     <select id="area" aria-label="Area"><option value="">Any area</option><option>Local</option><option>Wider UK</option><option>International</option></select>
@@ -239,13 +248,14 @@ function save(id,body){const empty=!body.outings.length&&!body.notes&&!body.area
 function setStatus(t){$('status').textContent=t}
 
 // ---- filters ----
-let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',bands:new Set(),area:''};
+let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',bands:new Set(),far:new Set(),area:''};
 function visible(){
   const q=F.q.toLowerCase();
   let a=WALKS.filter(w=>{
     const o=outingsOf(w);
     if(F.shape&&(w.loop?'Circular':'Linear')!==F.shape)return false;
     if(F.bands.size&&!F.bands.has(w.bk))return false;
+    if(F.far.size&&!F.far.has(farBk(w.hm)))return false;
     if(F.area&&areaOf(w)!==F.area)return false;
     if(F.show==='walked'&&!o.length)return false;
     if(F.show==='todo'&&o.length)return false;
@@ -269,7 +279,7 @@ function render(){
       return `<button class="row" data-id="${w.id}">
         <img src="${w.img}" alt="" loading="lazy">
         <div style="min-width:0"><div class="nm"><span class="no">${w.no}</span>${esc(w.n)}</div>
-          <div class="meta">${w.loop?'Circular':'Linear'} · ${areaOf(w)}</div>
+          <div class="meta">${w.loop?'Circular':'Linear'} · ${areaOf(w)} · ${w.hm<0.5?'from home':Math.round(w.hm)+' mi from home'}</div>
           <div class="chips">${o.length?o.slice(0,4).map(x=>`<span class="chip">${fmtD(x.d)}</span>`).join('')+(o.length>4?`<span class="chip">+${o.length-4}</span>`:''):'<span class="chip none">Not logged yet</span>'}${ppl.map(p=>`<span class="chip who">${esc(p)}</span>`).join('')}</div></div>
         <div class="right"><b>${w.mi.toFixed(2)} mi</b><small>${w.km.toFixed(1)} km · ↑${w.up} m</small></div></button>`}).join(''):'<div class="empty">No walks match these filters.</div>';
   } else drawMap();
@@ -325,10 +335,11 @@ function sheet(w){
     <div class="kv"><div><span>Distance</span><b>${w.mi.toFixed(2)} mi</b></div><div><span>Kilometres</span><b>${w.km.toFixed(2)}</b></div><div><span>Ascent</span><b>${w.up} m</b></div>
      <div><span>Descent</span><b>${w.dn} m</b></div><div><span>Shape</span><b>${w.loop?'Circular':'Linear'}</b></div><div><span>First walked</span><b>${(()=>{const d=outingsOf(w).map(x=>x.d).filter(Boolean).sort()[0];return d?fmtD(d):'Not yet'})()}</b></div>
      <div><span>Area</span>${editing()?`<select id="aArea" aria-label="Area" style="font:inherit;padding:3px 6px;width:100%;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)">${['Local','Wider UK','International'].map(a=>`<option${a===areaOf(w)?' selected':''}>${a}</option>`).join('')}</select>`:`<b>${areaOf(w)}</b>`}</div>
-     <div><span>From home</span><b>${w.hm} mi</b></div><div><span>Length band</span><b>${w.band}</b></div></div>
+     <div><span>From home</span><b>${w.hm} mi</b><small style="display:block;color:var(--muted);font-size:12px">${driveTxt(w.hm)}</small></div><div><span>Length band</span><b>${w.band}</b></div></div>
     <div class="acts"><button class="btn" id="gpxBtn"${dl?'':' disabled title="Downloads aren’t available in this view"'}>Download GPX</button>
      <a class="btn ghost" href="https://explore.osmaps.com/route/${w.id}" target="_blank" rel="noopener">Open in OS Maps</a>
-     <a class="btn ghost" href="${g}" target="_blank" rel="noopener">Start point in Google Maps</a></div>
+     <a class="btn ghost" href="${g}" target="_blank" rel="noopener">Start point in Google Maps</a>
+     <a class="btn ghost" href="https://www.google.com/maps/dir/?api=1&amp;destination=${w.s[0]},${w.s[1]}&amp;travelmode=driving" target="_blank" rel="noopener">Directions from where I am</a></div>
    </div></div>
   ${profile(w)}
   <h3 class="sec">Walk log</h3>
@@ -393,6 +404,10 @@ $('who').onchange=e=>{F.who=e.target.value;render()};
 $('shape').onchange=e=>{F.shape=e.target.value;render()};
 $('area').onchange=e=>{F.area=e.target.value;render()};
 // ---- length tick boxes ----
+const FAR=[5,10,15,20,30,40,60,100];
+const farBk=h=>{const i=FAR.findIndex(b=>h<b);return i<0?FAR.length:i};
+const farName=k=>k===0?'Under 5 mi':k>=FAR.length?FAR[FAR.length-1]+'+ mi':`${FAR[k-1]}–${FAR[k]} mi`;
+function driveTxt(h){if(h<0.5)return 'starts from home';const sp=h<15?30:h<40?38:45;const m=Math.max(5,Math.round(h*1.3/sp*60/5)*5);return 'about '+(m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':''))+' drive'}
 const bandName=k=>k>=12?'12+ mi':k===0?'Under 1 mi':`${k}–${k+1} mi`;
 function lenLabel(){const ks=[...F.bands].sort((a,b)=>a-b);if(!ks.length)return 'Any length';
   const contiguous=ks.every((k,i)=>i===0||k===ks[i-1]+1);if(ks.length===1)return bandName(ks[0]);
@@ -403,13 +418,28 @@ function lenUI(){$('lenBtn').textContent=lenLabel();$('lenBtn').classList.toggle
   const nb=Object.keys(counts).length;$('lenList').style.gridTemplateRows=`repeat(${Math.ceil(nb/2)},auto)`;
   $('lenList').innerHTML=Object.keys(counts).map(Number).sort((a,b)=>a-b).map(k=>`<label><input type="checkbox" value="${k}"><span>${bandName(k)}</span><small>${counts[k]}</small></label>`).join('');
   $('lenList').addEventListener('change',e=>{const k=+e.target.value;if(e.target.checked)F.bands.add(k);else F.bands.delete(k);lenUI();render()});
-  const open=v=>{const P=$('lenPanel');P.hidden=!v;$('lenBtn').setAttribute('aria-expanded',v);if(v){P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  const open=v=>{const P=$('lenPanel');P.hidden=!v;$('lenBtn').setAttribute('aria-expanded',v);if(v){$('farPanel').hidden=true;P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
   $('lenBtn').onclick=e=>{e.stopPropagation();open($('lenPanel').hidden)};
   $('lenDone').onclick=()=>open(false);
   $('lenClear').onclick=()=>{F.bands.clear();lenUI();render()};
   document.addEventListener('click',e=>{if(!$('lenPick').contains(e.target))open(false)});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)});
   lenUI()})();
+function farLabel(){const ks=[...F.far].sort((a,b)=>a-b);if(!ks.length)return 'Any distance away';if(ks.length===1)return farName(ks[0])+' away';
+  const contiguous=ks.every((k,i)=>i===0||k===ks[i-1]+1);if(!contiguous)return ks.length+' distances';const lo=ks[0],hi=ks[ks.length-1];
+  if(hi>=FAR.length)return lo===0?'Any distance away':`${FAR[lo-1]} mi or more away`;return lo===0?`Within ${FAR[hi]} mi`:`${FAR[lo-1]}–${FAR[hi]} mi away`}
+function farUI(){$('farBtn').textContent=farLabel();$('farBtn').classList.toggle('on',F.far.size>0);$('farList').querySelectorAll('input').forEach(i=>i.checked=F.far.has(+i.value))}
+(()=>{const counts={};WALKS.forEach(w=>{const k=farBk(w.hm);counts[k]=(counts[k]||0)+1});const ks=Object.keys(counts).map(Number).sort((a,b)=>a-b);
+  $('farList').style.gridTemplateRows=`repeat(${Math.ceil(ks.length/2)},auto)`;
+  $('farList').innerHTML=ks.map(k=>`<label><input type="checkbox" value="${k}"><span>${farName(k)}</span><small>${counts[k]}</small></label>`).join('');
+  $('farList').addEventListener('change',e=>{const k=+e.target.value;if(e.target.checked)F.far.add(k);else F.far.delete(k);farUI();render()});
+  const open=v=>{const P=$('farPanel');P.hidden=!v;$('farBtn').setAttribute('aria-expanded',v);if(v){$('lenPanel').hidden=true;P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  $('farBtn').onclick=e=>{e.stopPropagation();open($('farPanel').hidden)};
+  $('farDone').onclick=()=>open(false);
+  $('farClear').onclick=()=>{F.far.clear();farUI();render()};
+  document.addEventListener('click',e=>{if(!$('farPick').contains(e.target))open(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)});
+  farUI()})();
 const showB={all:'fAll',walked:'fWalked',todo:'fTodo'};
 Object.entries(showB).forEach(([k,id])=>$(id).onclick=()=>{F.show=k;Object.values(showB).forEach(b=>$(b).setAttribute('aria-pressed',b===id));render()});
 function setView(v){F.view=v;$('vList').setAttribute('aria-pressed',v==='list');$('vMap').setAttribute('aria-pressed',v==='map');$('listView').hidden=v!=='list';$('mapView').hidden=v!=='map';render()}
