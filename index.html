@@ -115,6 +115,18 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
 .btn:disabled{opacity:.5;cursor:default}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 .close{position:sticky;top:0;float:right;margin:10px 10px 0 0;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:50%;width:34px;height:34px;font-size:18px;cursor:pointer}
+.lenpick{position:relative}
+.lenbtn{font:inherit;padding:8px 28px 8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;position:relative;white-space:nowrap}
+.lenbtn::after{content:"";position:absolute;right:11px;top:50%;width:6px;height:6px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:translateY(-70%) rotate(45deg)}
+.lenbtn.on{border-color:var(--heather);color:var(--heather);font-weight:600}
+.lenpanel{position:absolute;z-index:1000;top:calc(100% + 6px);left:0;width:min(300px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:12px;display:flex;flex-direction:column;gap:10px}
+.lenhead{font-size:13px;color:var(--muted)}
+.lenlist{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;gap:2px 10px}
+.lenlist label{display:flex;align-items:center;gap:8px;padding:7px 4px;border-radius:5px;cursor:pointer;font-variant-numeric:tabular-nums}
+.lenlist label:hover{background:var(--sunk)}
+.lenlist input{width:20px;height:20px;accent-color:var(--heather);margin:0}
+.lenlist small{color:var(--muted);margin-left:auto;font-family:var(--f-data);font-size:11px}
+.lenacts{display:flex;justify-content:flex-end;gap:8px}
 .status{font-size:13px;color:var(--muted);min-height:1.2em}
 .jump{position:fixed;right:max(14px,calc(env(safe-area-inset-right,0px) + 10px));bottom:calc(env(safe-area-inset-bottom,0px) + 16px);display:flex;flex-direction:column;gap:8px;z-index:900}
 .jump button{width:46px;height:46px;border-radius:50%;border:0;background:var(--heather);color:var(--surface);font-size:22px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center}
@@ -153,7 +165,14 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
     </select>
     <select id="who" aria-label="Companion"><option value="">Anyone</option></select>
     <select id="shape" aria-label="Shape"><option value="">Any shape</option><option>Circular</option><option>Linear</option></select>
-    <select id="band" aria-label="Length"><option value="">Any length</option></select>
+    <div class="lenpick" id="lenPick">
+      <button type="button" class="lenbtn" id="lenBtn" aria-haspopup="true" aria-expanded="false">Any length</button>
+      <div class="lenpanel" id="lenPanel" hidden>
+        <div class="lenhead">Tick the lengths you want</div>
+        <div class="lenlist" id="lenList"></div>
+        <div class="lenacts"><button type="button" class="btn ghost" id="lenClear">Clear</button><button type="button" class="btn" id="lenDone">Done</button></div>
+      </div>
+    </div>
     <select id="area" aria-label="Area"><option value="">Any area</option><option>Local</option><option>Wider UK</option><option>International</option></select>
     <div class="seg" role="group" aria-label="Show">
       <button id="fAll" aria-pressed="true">All</button>
@@ -220,13 +239,13 @@ function save(id,body){const empty=!body.outings.length&&!body.notes&&!body.area
 function setStatus(t){$('status').textContent=t}
 
 // ---- filters ----
-let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',band:'',area:''};
+let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',bands:new Set(),area:''};
 function visible(){
   const q=F.q.toLowerCase();
   let a=WALKS.filter(w=>{
     const o=outingsOf(w);
     if(F.shape&&(w.loop?'Circular':'Linear')!==F.shape)return false;
-    if(F.band&&w.band!==F.band)return false;
+    if(F.bands.size&&!F.bands.has(w.bk))return false;
     if(F.area&&areaOf(w)!==F.area)return false;
     if(F.show==='walked'&&!o.length)return false;
     if(F.show==='todo'&&o.length)return false;
@@ -373,7 +392,24 @@ $('sort').onchange=e=>{F.sort=e.target.value;render()};
 $('who').onchange=e=>{F.who=e.target.value;render()};
 $('shape').onchange=e=>{F.shape=e.target.value;render()};
 $('area').onchange=e=>{F.area=e.target.value;render()};
-(()=>{const bs=[...new Map(WALKS.slice().sort((a,b)=>a.mi-b.mi).map(w=>[w.band,w])).keys()];$('band').innerHTML='<option value="">Any length</option>'+bs.map(b=>`<option>${b}</option>`).join('');$('band').onchange=e=>{F.band=e.target.value;render()}})();
+// ---- length tick boxes ----
+const bandName=k=>k>=12?'12+ mi':k===0?'Under 1 mi':`${k}–${k+1} mi`;
+function lenLabel(){const ks=[...F.bands].sort((a,b)=>a-b);if(!ks.length)return 'Any length';
+  const contiguous=ks.every((k,i)=>i===0||k===ks[i-1]+1);if(ks.length===1)return bandName(ks[0]);
+  if(!contiguous)return ks.length+' lengths';const lo=ks[0],hi=ks[ks.length-1];
+  if(hi>=12)return lo===0?'Any length':`${lo} mi and over`;return lo===0?`Under ${hi+1} mi`:`${lo}–${hi+1} mi`}
+function lenUI(){$('lenBtn').textContent=lenLabel();$('lenBtn').classList.toggle('on',F.bands.size>0);$('lenList').querySelectorAll('input').forEach(i=>i.checked=F.bands.has(+i.value))}
+(()=>{const counts={};WALKS.forEach(w=>counts[w.bk]=(counts[w.bk]||0)+1);
+  const nb=Object.keys(counts).length;$('lenList').style.gridTemplateRows=`repeat(${Math.ceil(nb/2)},auto)`;
+  $('lenList').innerHTML=Object.keys(counts).map(Number).sort((a,b)=>a-b).map(k=>`<label><input type="checkbox" value="${k}"><span>${bandName(k)}</span><small>${counts[k]}</small></label>`).join('');
+  $('lenList').addEventListener('change',e=>{const k=+e.target.value;if(e.target.checked)F.bands.add(k);else F.bands.delete(k);lenUI();render()});
+  const open=v=>{const P=$('lenPanel');P.hidden=!v;$('lenBtn').setAttribute('aria-expanded',v);if(v){P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  $('lenBtn').onclick=e=>{e.stopPropagation();open($('lenPanel').hidden)};
+  $('lenDone').onclick=()=>open(false);
+  $('lenClear').onclick=()=>{F.bands.clear();lenUI();render()};
+  document.addEventListener('click',e=>{if(!$('lenPick').contains(e.target))open(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)});
+  lenUI()})();
 const showB={all:'fAll',walked:'fWalked',todo:'fTodo'};
 Object.entries(showB).forEach(([k,id])=>$(id).onclick=()=>{F.show=k;Object.values(showB).forEach(b=>$(b).setAttribute('aria-pressed',b===id));render()});
 function setView(v){F.view=v;$('vList').setAttribute('aria-pressed',v==='list');$('vMap').setAttribute('aria-pressed',v==='map');$('listView').hidden=v!=='list';$('mapView').hidden=v!=='map';render()}
