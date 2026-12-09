@@ -1,7 +1,7 @@
 {
  "app": "walks",
  "version": 1,
- "saved": "2026-11-26T14:04:13.665Z",
+ "saved": "2026-12-09T07:08:42.829Z",
  "log": {
   "19826111": {
    "outings": [
@@ -229,6 +229,11 @@
      "d": "2024-10-10",
      "w": "Ray",
      "n": ""
+    },
+    {
+     "d": "2026-11-19",
+     "w": "Ray, Derek",
+     "n": "Pint Golden Lion"
     }
    ],
    "notes": ""
@@ -246,12 +251,12 @@
   "23856206": {
    "outings": [
     {
-     "d": "2024-10-24",
+     "d": "2026-12-03",
      "w": "Just me",
-     "n": ""
+     "n": "couple of muddy fields as I got closer to home otherwise excellent paths"
     }
    ],
-   "notes": ""
+   "notes": "Park in eastbound A689 Castle Eden Walkway carpark opposite the pedestrian bridge"
   },
   "23991542": {
    "outings": [
@@ -419,6 +424,11 @@
      "d": "2025-03-27",
      "w": "Ray",
      "n": ""
+    },
+    {
+     "d": "2026-12-10",
+     "w": "Derek",
+     "n": "Pint - The Talbot"
     }
    ],
    "notes": ""
