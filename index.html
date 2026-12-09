@@ -131,6 +131,11 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
 .whomode label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .whomode input{accent-color:var(--heather);width:18px;height:18px;margin:0}
 .lenacts{display:flex;justify-content:flex-end;gap:8px}
+.syncbox{flex-basis:100%;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.syncbox summary{cursor:pointer;padding:10px 12px;font-weight:600;color:var(--heather)}
+.syncbox summary span{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
+.syncin{display:flex;flex-direction:column;gap:8px;padding:0 12px 12px}
+.syncin input{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
 .status{font-size:13px;color:var(--muted);min-height:1.2em}
 .jump{position:fixed;right:max(14px,calc(env(safe-area-inset-right,0px) + 10px));bottom:calc(env(safe-area-inset-bottom,0px) + 16px);display:flex;flex-direction:column;gap:8px;z-index:900}
 .jump button{width:46px;height:46px;border-radius:50%;border:0;background:var(--heather);color:var(--surface);font-size:22px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center}
@@ -221,6 +226,13 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
       <button class="btn" id="shareOut">Share log with friends</button>
       <button class="btn ghost" id="bkOut">Back up my log</button>
       <label class="btn ghost" for="bkIn" style="cursor:pointer">Restore a backup</label><input type="file" id="bkIn" accept=".json,application/json" hidden>
+      <details class="syncbox" id="syncBox"><summary>⚙︎ Sync with GitHub <span id="syncState"></span></summary>
+        <div class="syncin">
+          <div class="note" id="syncHelp">Paste your fine-grained GitHub token for the <b>walks</b> repository (Contents: Read and write). It is kept on this device only.</div>
+          <input type="password" id="tokIn" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub token">
+          <div class="acts"><button type="button" class="btn" id="tokSave">Connect this device</button><button type="button" class="btn ghost" id="syncNowBtn">Sync now</button><button type="button" class="btn ghost" id="tokOff">Disconnect this device</button></div>
+        </div>
+      </details>
     </span>
     <button class="btn ghost" id="csvOut">Export log for Excel (CSV)</button>
     <button class="btn ghost" id="modeBtn"></button>
@@ -258,7 +270,7 @@ let LOG=editing()?LOCAL:SHARED;
 function outingsOf(w){return (LOG[w.id]?.outings||[]).slice().sort((a,b)=>b.d.localeCompare(a.d))}
 function whoList(s){return String(s||'').split(/[,&\/]| and /i).map(x=>x.trim()).filter(Boolean)}
 function persist(){LOCAL=LOG;try{localStorage.setItem(KEY,JSON.stringify(LOG));return true}catch(e){setStatus('Couldn’t save on this device: '+(e&&e.message||e));return false}}
-function save(id,body){const empty=!body.outings.length&&!body.notes&&!body.area;if(empty)delete LOG[id];else LOG[id]=body;if(persist())setStatus('Saved.');render()}
+function save(id,body){body.u=Date.now();LOG[id]=body;if(persist())setStatus(TOKEN()?'Saved on this device. Uploading…':'Saved.');render();queueSync()}
 function setStatus(t){$('status').textContent=t}
 
 // ---- filters ----
@@ -487,31 +499,79 @@ $('vList').onclick=()=>{setView('list');try{history.replaceState(null,'','#list'
 $('vMap').onclick=()=>{setView('map');try{history.replaceState(null,'','#map')}catch(e){}};
 setView(location.hash==='#map'?'map':'list');
 
+// ---- GitHub sync (this device's token; friends read shared-log.json from the site) ----
+const TOKKEY='walks-gh-token',API='https://api.github.com/repos/hammondtimothy/walks/contents/shared-log.json';
+const TOKEN=()=>{try{return localStorage.getItem(TOKKEY)||''}catch(e){return ''}};
+let syncBusy=false,syncAgain=false,syncTimer=null,lastSync='',syncErr='';
+const canon=o=>Array.isArray(o)?o.map(canon):(o&&typeof o==='object')?Object.keys(o).sort().reduce((a,k)=>(a[k]=canon(o[k]),a),{}):o;
+const same=(a,b)=>JSON.stringify(canon(a))===JSON.stringify(canon(b));
+function mergeLogs(loc,rem){const out={};new Set([...Object.keys(loc||{}),...Object.keys(rem||{})]).forEach(id=>{const l=loc&&loc[id],r=rem&&rem[id];
+  if(!l){out[id]=r;return}if(!r){out[id]=l;return}const lu=l.u||0,ru=r.u||0;
+  if(lu!==ru){out[id]=lu>ru?l:r;return}out[id]=((l.outings||[]).length>(r.outings||[]).length)?l:r});return out}
+const b64e=t=>btoa(unescape(encodeURIComponent(t))),b64d=t=>decodeURIComponent(escape(atob(t.replace(/\s/g,''))));
+async function ghGet(){const r=await fetch(API+'?ref=main&t='+Date.now(),{headers:{Authorization:'Bearer '+TOKEN(),Accept:'application/vnd.github+json'},cache:'no-store'});
+  if(r.status===404)return {sha:null,log:{}};if(r.status===401||r.status===403)throw new Error('auth');if(!r.ok)throw new Error('http '+r.status);
+  const j=await r.json();const d=JSON.parse(b64d(j.content||''));return {sha:j.sha,log:d.log||d}}
+async function ghPut(log,sha){const body={message:'Walks log update',branch:'main',content:b64e(JSON.stringify({app:'walks',version:2,saved:new Date().toISOString(),log},null,1))};if(sha)body.sha=sha;
+  const r=await fetch(API,{method:'PUT',headers:{Authorization:'Bearer '+TOKEN(),Accept:'application/vnd.github+json','Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401||r.status===403)throw new Error('auth');if(r.status===409||r.status===422)throw new Error('conflict');if(!r.ok)throw new Error('http '+r.status)}
+function queueSync(ms){if(!TOKEN())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,ms??2500)}
+async function syncNow(){if(!TOKEN()||!editing())return;if(syncBusy){syncAgain=true;return}syncBusy=true;syncUI('Syncing…');
+  try{for(let tries=0;tries<3;tries++){const rem=await ghGet();const merged=mergeLogs(LOCAL,rem.log);const changedHere=!same(merged,LOCAL);
+      LOCAL=merged;try{localStorage.setItem(KEY,JSON.stringify(LOCAL))}catch(e){}
+      if(editing()){LOG=LOCAL;if(changedHere){render();if($('dlg').open&&openId&&!document.activeElement?.closest('#sheet'))openWalk(openId)}}
+      SHARED=merged;sharedState='ok';
+      if(same(merged,rem.log))break;
+      try{await ghPut(merged,rem.sha);sharedAt=new Date().toISOString();break}catch(e){if(e.message!=='conflict'||tries===2)throw e}}
+    syncErr='';lastSync=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});syncUI();setStatus('Synced with GitHub at '+lastSync+'.')}
+  catch(e){syncErr=e.message==='auth'?'GitHub didn’t accept the token. Open ⚙︎ Sync with GitHub to check it.':(e instanceof TypeError||!navigator.onLine)?'Offline: changes are saved on this device and will upload when you’re back online.':'Couldn’t sync with GitHub ('+e.message+'). Changes are saved on this device.';syncUI();setStatus(syncErr)}
+  finally{syncBusy=false;if(syncAgain){syncAgain=false;queueSync(500)}}}
+function syncUI(busy){const on=!!TOKEN();$('syncState').textContent=busy?'· '+busy:on?(syncErr?'· problem':lastSync?'· synced '+lastSync:'· connected'):'· not connected';
+  $('tokIn').hidden=on;$('tokSave').hidden=on;$('tokOff').hidden=!on;$('syncNowBtn').hidden=!on;
+  $('syncHelp').innerHTML=on?(syncErr?esc(syncErr):'This device is connected. Changes upload automatically, and Ray and Derek see them a couple of minutes later.')
+    :'Paste your fine-grained GitHub token for the <b>walks</b> repository (Contents: Read and write). It is kept on this device only.';
+  $('shareOut').hidden=on;modeUI&&$('logNote')&&noteUI()}
 // ---- backup ----
 const stamp=()=>new Date().toISOString().slice(0,10);
 $('bkOut').onclick=()=>{dlBlob(new Blob([JSON.stringify({app:'walks',version:1,saved:new Date().toISOString(),log:LOG},null,1)],{type:'application/json'}),`Walks log backup ${stamp()}.json`);setStatus('Backup downloaded.')};
 $('bkIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const j=JSON.parse(await f.text());const log=j.log||j;if(typeof log!=='object')throw new Error('not a Walks backup');
-  const n=Object.keys(log).length;LOG=log;if(persist()){render();setStatus(`Restored ${n} walks from ${f.name}.`)}}catch(err){setStatus('That file isn’t a Walks backup: '+err.message)}e.target.value=''};
+  const n=Object.keys(log).length;const now=Date.now();Object.values(log).forEach(v=>{if(v&&typeof v==='object')v.u=now});LOG=log;if(persist()){render();setStatus(`Restored ${n} walks from ${f.name}.`);queueSync()}}catch(err){setStatus('That file isn’t a Walks backup: '+err.message)}e.target.value=''};
 $('csvOut').onclick=()=>{const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['No','Walk','Shape','Miles','Ascent (m)','Area','Date walked','Who with','Note']];
   WALKS.slice().sort((a,b)=>a.no-b.no).forEach(w=>outingsOf(w).forEach(o=>rows.push([w.no,w.n,w.loop?'Circular':'Linear',w.mi.toFixed(2),w.up,areaOf(w),o.d,o.w,o.n])));
   dlBlob(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}),`Walks log ${stamp()}.csv`);setStatus(rows.length>1?'CSV downloaded.':'No outings logged yet — the CSV only has headers.')};
 $('shareOut').onclick=()=>{dlBlob(new Blob([JSON.stringify({app:'walks',version:1,saved:new Date().toISOString(),log:LOCAL},null,1)],{type:'application/json'}),'shared-log.json');setStatus('Downloaded shared-log.json. Upload it to your walks repository on GitHub to update what friends see.')};
 function setMode(m){MODE=m;try{localStorage.setItem('walks-mode',m)}catch(e){}LOG=editing()?LOCAL:SHARED;modeUI();render();if($('dlg').open&&openId)openWalk(openId)}
+function noteUI(){const when=sharedAt?new Date(sharedAt).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'';
+  $('logNote').textContent=editing()
+    ?(TOKEN()?'Editing, synced with GitHub: your log is the same on every connected device, and friends see it read-only.':'Editing: your log is kept on this device only. Connect it under ⚙︎ Sync with GitHub to share it automatically, or use Share log with friends.')
+    :(sharedState==='ok'?`Read-only: showing Tim’s walk log${when?' as shared on '+when:''}.`:sharedState==='none'?'Read-only: no walk log has been shared yet.':sharedState==='error'?'Read-only: the shared walk log couldn’t be loaded. Check your connection.':'Read-only: loading the shared walk log…');
+  if(!editing())setStatus($('logNote').textContent);else if(!TOKEN())setStatus(Object.keys(LOCAL).length?'':'No walks logged on this device yet. Open a walk to add the first date.')}
 function modeUI(){
   $('editTools').hidden=!editing();$('editTools').style.display=editing()?'contents':'none';
   $('modeBtn').textContent=editing()?'Switch to read-only view':'Switch to editing on this device';
   const when=sharedAt?new Date(sharedAt).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'';
+  noteUI();return;
   $('logNote').textContent=editing()
-    ?'Editing: your log is kept on this device. Back it up now and then. To update what friends see, tap Share log with friends and upload shared-log.json to the walks repository on GitHub.'
+    ?''
     :(sharedState==='ok'?`Read-only: showing Tim’s walk log${when?' as shared on '+when:''}.`:sharedState==='none'?'Read-only: no walk log has been shared yet.':sharedState==='error'?'Read-only: the shared walk log couldn’t be loaded. Check your connection.':'Read-only: loading the shared walk log…');
   if(!editing())setStatus($('logNote').textContent);else setStatus(Object.keys(LOCAL).length?'':'No walks logged on this device yet. Open a walk to add the first date.');
 }
-$('modeBtn').onclick=()=>setMode(editing()?'view':'edit');
+$('modeBtn').onclick=()=>{setMode(editing()?'view':'edit');if(editing())queueSync(100)};
+$('tokSave').onclick=async()=>{const t=$('tokIn').value.trim();if(!t){setStatus('Paste the token first.');return}
+  try{localStorage.setItem(TOKKEY,t)}catch(e){setStatus('This device won’t store the token.');return}
+  $('tokIn').value='';if(!editing())setMode('edit');syncErr='';syncUI('Checking token…');await syncNow()};
+$('tokOff').onclick=()=>{try{localStorage.removeItem(TOKKEY)}catch(e){}lastSync='';syncErr='';syncUI();setStatus('Disconnected. Your log stays on this device.')};
+$('syncNowBtn').onclick=()=>syncNow();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')queueSync(300)});
+addEventListener('online',()=>queueSync(300));
+setInterval(()=>{if(document.visibilityState==='visible')queueSync(0)},60000);
 fetch('shared-log.json?t='+Date.now(),{cache:'no-store'}).then(r=>{if(r.status===404){sharedState='none';return null}if(!r.ok)throw new Error(r.status);return r.json()})
   .then(j=>{if(j){SHARED=j.log||{};sharedAt=j.saved||'';sharedState='ok'}if(!editing()){LOG=SHARED;render()}modeUI()})
   .catch(()=>{sharedState='error';modeUI()});
 modeUI();
+syncUI();
 render();
+if(TOKEN()&&editing())queueSync(200);
 // ---- jump arrows ----
 function jumpUI(){const y=scrollY,max=document.documentElement.scrollHeight-innerHeight;$('toTop').hidden=y<300;$('toBot').hidden=max-y<300}
 addEventListener('scroll',jumpUI,{passive:true});addEventListener('resize',jumpUI);
