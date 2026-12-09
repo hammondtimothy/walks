@@ -127,6 +127,9 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
 .lenlist input{width:20px;height:20px;accent-color:var(--heather);margin:0;flex-shrink:0}
 .lenlist span{white-space:nowrap}
 .lenlist small{color:var(--muted);margin-left:auto;font-family:var(--f-data);font-size:11px}
+.whomode{display:flex;flex-direction:column;gap:4px;padding:6px 8px;background:var(--sunk);border-radius:6px;font-size:14px}
+.whomode label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.whomode input{accent-color:var(--heather);width:18px;height:18px;margin:0}
 .lenacts{display:flex;justify-content:flex-end;gap:8px}
 .status{font-size:13px;color:var(--muted);min-height:1.2em}
 .jump{position:fixed;right:max(14px,calc(env(safe-area-inset-right,0px) + 10px));bottom:calc(env(safe-area-inset-bottom,0px) + 16px);display:flex;flex-direction:column;gap:8px;z-index:900}
@@ -164,7 +167,18 @@ form.add input,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line
       <option value="up">Most ascent first</option>
       <option value="near">Nearest to home</option>
     </select>
-    <select id="who" aria-label="Companion"><option value="">Anyone</option></select>
+    <div class="lenpick" id="whoPick">
+      <button type="button" class="lenbtn" id="whoBtn" aria-haspopup="true" aria-expanded="false">Anyone</button>
+      <div class="lenpanel" id="whoPanel" hidden>
+        <div class="lenhead">Who was with you</div>
+        <div class="whomode" role="radiogroup" aria-label="How to match">
+          <label><input type="radio" name="whomode" value="only" checked> Only these people</label>
+          <label><input type="radio" name="whomode" value="inc"> Including these people</label>
+        </div>
+        <div class="lenlist" id="whoItems"></div>
+        <div class="lenacts"><button type="button" class="btn ghost" id="whoClear">Clear</button><button type="button" class="btn" id="whoDone">Done</button></div>
+      </div>
+    </div>
     <select id="shape" aria-label="Shape"><option value="">Any shape</option><option>Circular</option><option>Linear</option></select>
     <div class="lenpick" id="lenPick">
       <button type="button" class="lenbtn" id="lenBtn" aria-haspopup="true" aria-expanded="false">Any length</button>
@@ -248,7 +262,7 @@ function save(id,body){const empty=!body.outings.length&&!body.notes&&!body.area
 function setStatus(t){$('status').textContent=t}
 
 // ---- filters ----
-let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',bands:new Set(),far:new Set(),area:''};
+let F={q:'',sort:'no-desc',who:'',show:'all',view:'list',shape:'',bands:new Set(),far:new Set(),ppl:new Set(),pmode:'only',area:''};
 function visible(){
   const q=F.q.toLowerCase();
   let a=WALKS.filter(w=>{
@@ -259,7 +273,7 @@ function visible(){
     if(F.area&&areaOf(w)!==F.area)return false;
     if(F.show==='walked'&&!o.length)return false;
     if(F.show==='todo'&&o.length)return false;
-    if(F.who&&!o.some(x=>whoList(x.w).some(p=>p.toLowerCase()===F.who.toLowerCase())))return false;
+    if(F.ppl.size&&!o.some(outMatch))return false;
     if(q){const hay=(w.n+' '+w.no+' '+o.map(x=>x.w+' '+(x.n||'')).join(' ')+' '+(LOG[w.id]?.notes||'')).toLowerCase();if(!hay.includes(q))return false}
     return true});
   const last=w=>outingsOf(w)[0]?.d||'';
@@ -272,7 +286,7 @@ function render(){
   let walked=0,outs=0,miles=0;const people=new Set();
   WALKS.forEach(w=>{const o=outingsOf(w);if(o.length)walked++;outs+=o.length;miles+=o.length*w.mi;o.forEach(x=>whoList(x.w).forEach(p=>people.add(p)))});
   $('sRoutes').textContent=WALKS.length;$('sWalked').textContent=walked;$('sOut').textContent=outs;$('sMiles').textContent=Math.round(miles);
-  const sel=$('who'),cur=F.who;sel.innerHTML='<option value="">Anyone</option>'+[...people].sort().map(p=>`<option${p===cur?' selected':''}>${esc(p)}</option>`).join('');
+  whoRefresh();
   const v=visible();
   if(F.view==='list'){
     $('list').innerHTML=v.length?v.map(w=>{const o=outingsOf(w);const ppl=[...new Set(o.flatMap(x=>whoList(x.w)))];
@@ -400,9 +414,35 @@ $('list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)ope
 // ---- controls ----
 $('q').oninput=e=>{F.q=e.target.value;render()};
 $('sort').onchange=e=>{F.sort=e.target.value;render()};
-$('who').onchange=e=>{F.who=e.target.value;render()};
+
 $('shape').onchange=e=>{F.shape=e.target.value;render()};
 $('area').onchange=e=>{F.area=e.target.value;render()};
+// ---- who-with tick boxes ----
+const JM='__justme';
+const pset=x=>new Set(whoList(x.w).map(p=>p.toLowerCase()).filter(p=>p!=='just me'));
+function outMatch(x){const P=pset(x);const sel=[...F.ppl].filter(k=>k!==JM);const jm=F.ppl.has(JM);
+  if(F.pmode==='only'){if(!sel.length)return jm&&P.size===0;if(jm&&P.size===0)return true;return P.size===sel.length&&sel.every(k=>P.has(k))}
+  if(!sel.length)return jm&&P.size===0;return sel.every(k=>P.has(k))||(jm&&P.size===0)}
+let PEOPLE={};
+function whoRefresh(){const names={},cnt={};let solo=0;
+  WALKS.forEach(w=>{const o=outingsOf(w);const seen=new Set();let s0=false;o.forEach(x=>{const P=pset(x);if(!P.size)s0=true;whoList(x.w).forEach(p=>{const k=p.toLowerCase();if(k==='just me')return;names[k]=names[k]||p;seen.add(k)})});seen.forEach(k=>cnt[k]=(cnt[k]||0)+1);if(s0)solo++});
+  PEOPLE=names;const keys=Object.keys(names).sort((a,b)=>(cnt[b]-cnt[a])||a.localeCompare(b));
+  [...F.ppl].forEach(k=>{if(k!==JM&&!names[k])F.ppl.delete(k)});
+  const box=$('whoItems');box.style.gridTemplateRows=`repeat(${Math.ceil((keys.length+1)/2)},auto)`;
+  box.innerHTML=keys.length||solo?keys.map(k=>`<label><input type="checkbox" value="${esc(k)}"${F.ppl.has(k)?' checked':''}><span>${esc(names[k])}</span><small>${cnt[k]}</small></label>`).join('')+`<label><input type="checkbox" value="${JM}"${F.ppl.has(JM)?' checked':''}><span>Just me</span><small>${solo}</small></label>`
+    :'<div class="note" style="grid-column:1/-1">No companions logged yet.</div>';
+  whoLabel()}
+function whoLabel(){const sel=[...F.ppl].filter(k=>k!==JM).map(k=>PEOPLE[k]||k);const jm=F.ppl.has(JM);let t='Anyone';
+  if(sel.length){const n=sel.length<=2?sel.join(' & '):sel.length+' people';t=F.pmode==='only'?n+' only':'With '+n;if(jm)t+=' / solo'}else if(jm)t='Just me';
+  $('whoBtn').textContent=t;$('whoBtn').classList.toggle('on',F.ppl.size>0)}
+(()=>{$('whoItems').addEventListener('change',e=>{const k=e.target.value;if(e.target.checked)F.ppl.add(k);else F.ppl.delete(k);whoLabel();render()});
+  document.querySelectorAll('input[name=whomode]').forEach(r=>r.onchange=()=>{F.pmode=r.value;whoLabel();render()});
+  const open=v=>{const P=$('whoPanel');P.hidden=!v;$('whoBtn').setAttribute('aria-expanded',v);if(v){document.querySelectorAll('.lenpanel').forEach(x=>{if(x!==P)x.hidden=true});P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  $('whoBtn').onclick=e=>{e.stopPropagation();open($('whoPanel').hidden)};
+  $('whoDone').onclick=()=>open(false);
+  $('whoClear').onclick=()=>{F.ppl.clear();whoRefresh();render()};
+  document.addEventListener('click',e=>{if(!$('whoPick').contains(e.target))open(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)})})();
 // ---- length tick boxes ----
 const FAR=[5,10,15,20,30,40,60,100];
 const farBk=h=>{const i=FAR.findIndex(b=>h<b);return i<0?FAR.length:i};
@@ -418,7 +458,7 @@ function lenUI(){$('lenBtn').textContent=lenLabel();$('lenBtn').classList.toggle
   const nb=Object.keys(counts).length;$('lenList').style.gridTemplateRows=`repeat(${Math.ceil(nb/2)},auto)`;
   $('lenList').innerHTML=Object.keys(counts).map(Number).sort((a,b)=>a-b).map(k=>`<label><input type="checkbox" value="${k}"><span>${bandName(k)}</span><small>${counts[k]}</small></label>`).join('');
   $('lenList').addEventListener('change',e=>{const k=+e.target.value;if(e.target.checked)F.bands.add(k);else F.bands.delete(k);lenUI();render()});
-  const open=v=>{const P=$('lenPanel');P.hidden=!v;$('lenBtn').setAttribute('aria-expanded',v);if(v){$('farPanel').hidden=true;P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  const open=v=>{const P=$('lenPanel');P.hidden=!v;$('lenBtn').setAttribute('aria-expanded',v);if(v){document.querySelectorAll('.lenpanel').forEach(x=>{if(x!==P)x.hidden=true});P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
   $('lenBtn').onclick=e=>{e.stopPropagation();open($('lenPanel').hidden)};
   $('lenDone').onclick=()=>open(false);
   $('lenClear').onclick=()=>{F.bands.clear();lenUI();render()};
@@ -433,7 +473,7 @@ function farUI(){$('farBtn').textContent=farLabel();$('farBtn').classList.toggle
   $('farList').style.gridTemplateRows=`repeat(${Math.ceil(ks.length/2)},auto)`;
   $('farList').innerHTML=ks.map(k=>`<label><input type="checkbox" value="${k}"><span>${farName(k)}</span><small>${counts[k]}</small></label>`).join('');
   $('farList').addEventListener('change',e=>{const k=+e.target.value;if(e.target.checked)F.far.add(k);else F.far.delete(k);farUI();render()});
-  const open=v=>{const P=$('farPanel');P.hidden=!v;$('farBtn').setAttribute('aria-expanded',v);if(v){$('lenPanel').hidden=true;P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
+  const open=v=>{const P=$('farPanel');P.hidden=!v;$('farBtn').setAttribute('aria-expanded',v);if(v){document.querySelectorAll('.lenpanel').forEach(x=>{if(x!==P)x.hidden=true});P.style.left='0px';const r=P.getBoundingClientRect(),gut=12;let dx=0;if(r.right>innerWidth-gut)dx=innerWidth-gut-r.right;if(r.left+dx<gut)dx=gut-r.left;P.style.left=dx+'px'}};
   $('farBtn').onclick=e=>{e.stopPropagation();open($('farPanel').hidden)};
   $('farDone').onclick=()=>open(false);
   $('farClear').onclick=()=>{F.far.clear();farUI();render()};
