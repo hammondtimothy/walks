@@ -1,7 +1,7 @@
 {
  "app": "walks",
- "version": 1,
- "saved": "2026-12-09T07:08:42.829Z",
+ "version": 2,
+ "saved": "2026-12-17T06:22:00.451Z",
  "log": {
   "19826111": {
    "outings": [
@@ -1122,6 +1122,17 @@
     }
    ],
    "notes": ""
+  },
+  "34847823": {
+   "outings": [
+    {
+     "d": "2026-12-17",
+     "w": "Derek",
+     "n": "Pubs in Middleton in Teesdale Hotelale ether the Foresters Bar or"
+    }
+   ],
+   "notes": "",
+   "u": 1797488517327
   }
  }
 }
